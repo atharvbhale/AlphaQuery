@@ -1,219 +1,167 @@
-# AlphaQuery: NLP-Driven Personal Finance Analytics and Expense Management System
+# AlphaQuery
 
-> Ask your expenses anything. In plain English.
+> Ask your personal-finance questions in plain English.
 
-AlphaQuery is a hybrid Android + Python system that lets users query their personal financial data using natural language. Instead of tapping through dashboards and filters, you just ask — *"How much did I spend on food last month?"* — and get an instant, accurate answer.
+AlphaQuery is a final-year engineering project developed by a four-member team at Nitte Meenakshi Institute of Technology. It explores natural-language querying over personal expense data.
 
----
+This repository is a **portfolio fork** of the original team project. It preserves the original project attribution. Portfolio improvements will be documented separately so readers can distinguish the original academic implementation from subsequent work in this fork.
 
-## What it does
+## Repository status
 
-- **Log expenses** manually, via UPI notification capture, or by sharing a PhonePe receipt screenshot
-- **Ask questions** in plain English through the AlphaQuery NLP screen
-- **Group expenses** into trips or events with their own filtered views and exports
-- **Import** app-exported CSV or Excel files with automatic deduplication
-- **Export** your data to CSV or Excel at any time
-- **Visualise** spending via category pie charts and monthly bar charts
+- The Python NLP backend source is included under [`ExpenseLogger/`](ExpenseLogger/).
+- The original project also included an Android application (Kotlin and Jetpack Compose). Android source is **not present in this repository snapshot**.
+- The backend currently uses an in-memory Pandas DataFrame for transaction data. It is a prototype, not a production multi-user financial service.
+- The performance figures below are reported in the original project documentation; they have not yet been independently reproduced in this fork.
 
----
+## What the project does
+
+The backend accepts transactions synced by a client and processes natural-language questions using a combination of deterministic keyword rules, Sentence-BERT similarity, entity matching, date parsing and Pandas aggregation.
+
+Supported query intents in the current implementation:
+
+- `total_spend`
+- `list_transactions`
+- `top_category`
+- `compare_periods`
+- `average_spend`
+
+Example questions:
+
+- “How much did I spend on food last month?”
+- “Show Amazon transactions above 1000”
+- “Where did I spend the most?”
+- “Compare this month and last month”
 
 ## Architecture
 
-The system has two components:
+See [the architecture and request-flow notes](docs/architecture.md).
 
-```
-Android App (Kotlin + Jetpack Compose)
-        │
-        │  REST API (FastAPI)
-        │  POST /sync
-        │  POST /sync-categories
-        │  GET  /query
-        │  GET  /health
-        ▼
-Python NLP Backend (Hugging Face Spaces)
-        │
-        ├── Intent Matcher     (keyword rules + SBERT cosine similarity)
-        ├── Entity Extractor   (alias matching + exact + RapidFuzz fuzzy)
-        ├── Date Parser        (regex rules + dateparser fallback)
-        └── Executor           (Pandas DataFrame aggregation)
-```
-
----
-
-## NLP Pipeline
-
-A natural language query goes through 4 stages:
-
-```
-User Query
-    ↓
-Intent Matcher
-  Stage 1: keyword rules (fast path)
-  Stage 2: cosine similarity via all-MiniLM-L6-v2 (semantic fallback, margin ≥ 0.05)
-  Supports: total_spend | list_transactions | top_category | compare_periods | average_spend
-    ↓
-Entity Extractor
-  Multi-word alias matching → exact substring → RapidFuzz fuzzy (threshold 88)
-  Extracts: merchant | category | amount threshold
-    ↓
-Date Parser
-  15+ expression types: "last month", "since January", "past 7 days", "this year vs last year"
-  Fallback: dateparser library
-    ↓
-Executor
-  Pandas DataFrame filtering (date → entity → amount)
-  Deterministic aggregation — no hallucination
-    ↓
-JSON Response
+```text
+Client (original Android app; source not included here)
+                    |
+                    | REST API
+                    v
+             FastAPI backend
+                    |
+          +---------+----------+
+          |         |          |
+       Intent    Entity      Date
+       matcher   extractor   parser
+          |         |          |
+          +---------+----------+
+                    |
+             Pandas executor
+                    |
+              JSON response
 ```
 
----
+## Backend API
 
-## Performance
+The FastAPI application is in `ExpenseLogger/app/api.py`.
 
-| Metric | Score |
-|--------|-------|
-| Intent Classification Macro F1 | 0.93 |
-| Entity Extraction Micro F1 | 0.91 |
-| Date Parsing Accuracy | 97.5% |
-| Average End-to-End Latency | 1.82s |
-| Throughput (concurrent) | 5.1 req/s |
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | Health status and rows currently loaded |
+| `/sync` | POST | Load a transaction batch into backend memory |
+| `/sync-categories` | POST | Register category names |
+| `/query` | GET | Process a natural-language query |
 
-Evaluated on a 423-transaction synthetic dataset with 100 labeled natural language queries.
+The current API expects an `X-API-Key` header on the sync and query endpoints. **Do not deploy the current prototype with its development defaults or real financial data.** Security, persistence and user isolation are planned engineering improvements.
 
----
+## NLP pipeline
 
-## Example Queries
+1. **Intent matching:** keyword rules are checked and Sentence-BERT template similarity is used as a fallback.
+2. **Entity extraction:** merchant aliases, registered merchants and categories are matched using exact and fuzzy matching.
+3. **Date parsing:** deterministic patterns handle common relative and calendar date expressions, with `dateparser` as a fallback.
+4. **Execution:** Pandas filters the loaded transaction DataFrame and computes the requested result.
 
-| Query | Intent | Result |
-|-------|--------|--------|
-| How much did I spend on food last month? | total_spend | ₹4,850 |
-| Show Amazon transactions above ₹1000 | list_transactions | 9 records |
-| Where did I spend the most? | top_category | Food |
-| Compare this month and last month | compare_periods | Mar ₹12,200 \| Feb ₹9,800 |
-| What is my average transport expense? | average_spend | ₹342.50 |
+The intent templates are stored in `ExpenseLogger/data/intent_templates.json`.
 
----
+## Reported evaluation
 
-## Tech Stack
+The original project README reports the following results on a synthetic dataset of 423 transactions and 100 labelled natural-language queries:
 
-**Android App**
-- Kotlin + Jetpack Compose
-- MVVM architecture + Room (SQLite)
-- Google ML Kit OCR
-- NotificationListenerService for UPI capture
+| Metric | Reported result |
+|---|---:|
+| Intent classification macro F1 | 0.93 |
+| Entity extraction micro F1 | 0.91 |
+| Date parsing accuracy | 97.5% |
+| Average end-to-end latency | 1.82 s |
+| Throughput | 5.1 requests/s |
 
-**NLP Backend**
-- Python 3.11 + FastAPI
-- sentence-transformers (`all-MiniLM-L6-v2`)
-- Pandas, RapidFuzz, dateparser
-- Docker + Hugging Face Spaces
+These are **project-reported figures**, not independently verified benchmark results. Evaluation scripts, dataset details and reproducibility notes will be added as part of the portfolio work.
 
----
+## Backend quick start
 
-## Project Structure
+Requirements: Python 3.11 recommended.
 
-```
-Android App (ExpenseLogger3/)
-├── data/
-│   ├── entity/          ExpenseEntity, CategoryEntity, TripEntity, TripExpenseCrossRef
-│   ├── dao/             ExpenseDao, CategoryDao, TripDao
-│   └── repository/      ExpenseRepository, CategoryRepository, TripRepository
-├── ui/
-│   ├── screen/          ExpenseListScreen, AddExpenseScreen, EditExpenseScreen,
-│   │                    AlphaQueryScreen, TripListScreen, TripDetailScreen,
-│   │                    CreateTripScreen, ImportPreviewScreen, ReceiptReviewScreen
-│   ├── viewmodel/       ExpenseViewModel, ExpenseViewModelFactory
-│   └── navigation/      AppNavGraph, Routes
-├── receipt/             OcrUtil, UpiParser, ReceiptShareActivity
-└── util/                ExportCsvUtil, ExportExcelUtil, ImportUtil, OnboardingPrefs
-
-NLP Backend (ExpenseLogger/)
-├── app/api.py           FastAPI endpoints
-├── core/
-│   ├── intent_matcher.py
-│   ├── entity_extractor.py
-│   ├── date_parser.py
-│   └── executor.py
-├── data/
-│   └── intent_templates.json   46 template phrases across 5 intents
-├── Dockerfile
-└── requirements.txt
-```
-
----
-
-## Backend Deployment
-
-The backend runs on Hugging Face Spaces:
-
-```
-https://abhiice-expenselogger.hf.space
-```
-
-**Endpoints:**
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/sync` | POST | Sync transactions from the app |
-| `/sync-categories` | POST | Register user categories |
-| `/query` | GET | Run a natural language query |
-
-**Authentication:** `X-API-Key` header required on all endpoints.
-
-**To deploy your own:**
 ```bash
-# Clone and push to your own HF Space
-git clone https://huggingface.co/spaces/Abhiice/ExpenseLogger
-# Set API_KEY in Space secrets
+cd ExpenseLogger
+python -m venv .venv
 ```
 
----
+Activate the environment:
 
-## Android Setup
+```bash
+# macOS / Linux
+source .venv/bin/activate
 
-1. Clone the repository
-2. Open `ExpenseLogger3/` in Android Studio
-3. Update `BASE_URL` and `API_KEY` in `AlphaQueryScreen.kt` if using your own backend
-4. Run on a device with Android 8.0 (API 26) or above
+# Windows PowerShell
+.venv\\Scripts\\Activate.ps1
+```
 
-**To build a release APK:**
-- Build → Generate Signed APK → release
-- Use your `.jks` keystore
+Install dependencies and start the API:
 
----
+```bash
+pip install -r requirements.txt
+uvicorn app.api:app --reload
+```
 
-## Database
+The first startup may download the Sentence-Transformers model. The current implementation uses a development API-key fallback; do not expose this local prototype publicly. API configuration and safer startup behaviour are scheduled for the next engineering phase.
 
-Room (SQLite) on-device. Version 8.
+## Project structure
 
-| Table | Contents |
-|-------|----------|
-| `expenses` | All transactions |
-| `categories` | Default + user-created categories |
-| `trips` | Trip/event records |
-| `trip_expense_cross_ref` | Many-to-many: trips ↔ expenses |
+```text
+AlphaQuery/
+├── README.md
+├── docs/
+│   └── architecture.md
+└── ExpenseLogger/
+    ├── app/
+    │   └── api.py
+    ├── core/
+    │   ├── intent_matcher.py
+    │   ├── entity_extractor.py
+    │   ├── date_parser.py
+    │   └── executor.py
+    ├── data/
+    │   └── intent_templates.json
+    ├── Dockerfile
+    └── requirements.txt
+```
 
-`fallbackToDestructiveMigration` is enabled — bumping the DB version number wipes all data.
+## Original team and academic attribution
 
----
+This project was developed as a final-year engineering project at NMIT, Bengaluru, during academic year 2025–26.
 
-## Team
-
-| Name | USN |
-|------|-----|
+| Contributor | Institution identifier |
+|---|---|
 | Abhinav Narayan | 1NT22CS008 |
 | Akshaye Aaron Azariah | 1NT22CS021 |
 | Atharv Bhale | 1NT22CS042 |
 | Surya Praveen | 1NT22CS200 |
 
-**Guide:** Dr. Sujata Joshi, Professor, Dept. of CSE  
-**Institution:** Nitte Meenakshi Institute of Technology, Bengaluru  
-**Academic Year:** 2025–26
+**Project guide:** Dr. Sujata Joshi, Professor, Department of CSE  
+**Institution:** Nitte Meenakshi Institute of Technology, Bengaluru
 
----
+This fork does not claim sole authorship of the original project. New work in this fork will be identified in its commit history and [contribution notes](CONTRIBUTIONS.md).
 
-## License
+## Licence and use
 
-This project was developed as a Final Year Engineering Project at NMIT under VTU. Not licensed for commercial use.
+The original project documentation states that this is an academic final-year project under VTU and is **not licensed for commercial use**. No separate `LICENSE` file was present in the inspected repository snapshot. Retain the original restrictions and obtain permission from the relevant rights holders before redistribution or any commercial use. This portfolio fork does not grant additional rights.
+
+## Portfolio development
+
+Planned work includes reproducible backend setup, automated tests, safer configuration, persistent storage, user-level data isolation and a reproducible NLP evaluation process. Planned work is not represented as already implemented.
+
+See [CONTRIBUTIONS.md](CONTRIBUTIONS.md) for the distinction between inherited project work and changes made in this fork.
